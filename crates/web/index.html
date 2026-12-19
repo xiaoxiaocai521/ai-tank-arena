@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>AI 坦克竞技场</title>
+  <link data-trunk rel="rust" data-wasm-opt="0" />
+  <style>
+    :root {
+      --bg: #f4f4f6;
+      --panel: #ffffff;
+      --line: #e3e3e8;
+      --text: #24242a;
+      --muted: #7a7a85;
+      --accent: #2e86de;
+      --ok: #3fb950;
+      --bad: #f85149;
+      --warn: #d29922;
+      font-family: system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; margin: 0; background: var(--bg); color: var(--text); }
+    #app, .app { height: 100%; display: flex; flex-direction: column; }
+
+    .topbar {
+      display: flex; align-items: center; gap: 18px;
+      padding: 10px 16px; background: var(--panel);
+      border-bottom: 1px solid var(--line);
+      flex: 0 0 auto;
+    }
+    .brand { font-weight: 700; font-size: 16px; letter-spacing: .5px; }
+    .ctl { display: flex; align-items: center; gap: 10px; }
+    .ctl label { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
+    select, input, textarea, button { font: inherit; }
+    select, input {
+      padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px;
+      background: #fff; font-size: 13px;
+    }
+    button {
+      padding: 6px 12px; border: 1px solid var(--line); border-radius: 6px;
+      background: #fff; cursor: pointer; font-size: 13px;
+    }
+    button:hover { background: #f0f0f4; }
+    button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    button.primary:hover { filter: brightness(1.08); }
+    button.mini { padding: 2px 8px; font-size: 12px; }
+
+    .hud { margin-left: auto; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .chip {
+      padding: 3px 9px; border-radius: 999px; background: #eef0f4;
+      font-size: 12px; color: #4a4a55; font-variant-numeric: tabular-nums;
+    }
+    .chip.big { font-size: 15px; font-weight: 700; background: #24242a; color: #fff; }
+    .chip.rule { background: #fdeeee; color: #b3261e; font-weight: 600; }
+    .chip.ok { background: #e8f6ec; color: #1a7f37; font-weight: 600; }
+    .chip.warn { background: #fff4e0; color: #9a6700; font-weight: 600; }
+    button:disabled { opacity: .45; cursor: not-allowed; }
+
+    .lobby-hint {
+      position: absolute; left: 50%; top: 18px; transform: translateX(-50%);
+      max-width: 620px; padding: 10px 16px; border-radius: 10px;
+      background: rgba(255,255,255,.94); border: 1px solid var(--line);
+      box-shadow: 0 4px 14px rgba(0,0,0,.06);
+      display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; color: #4a4a55;
+    }
+    .lobby-hint b { font-size: 13.5px; color: var(--text); }
+    .status { font-size: 12px; color: var(--muted); max-width: 320px; }
+
+    .body { flex: 1 1 auto; display: flex; min-height: 0; }
+    .left, .right {
+      width: 300px; flex: 0 0 300px; background: var(--panel);
+      overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 16px;
+    }
+    .left { border-right: 1px solid var(--line); }
+    .right { border-left: 1px solid var(--line); width: 340px; flex-basis: 340px; }
+    section h3 { margin: 0 0 8px; font-size: 13px; color: var(--muted); font-weight: 600; }
+
+    .arena { flex: 1 1 auto; position: relative; min-width: 0; display: flex; flex-direction: column; }
+    .arena canvas { flex: 1 1 auto; width: 100%; min-height: 0; display: block; }
+
+    .slots {
+      position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%);
+      display: flex; gap: 6px; padding: 6px; background: rgba(255,255,255,.9);
+      border: 1px solid var(--line); border-radius: 10px; backdrop-filter: blur(4px);
+    }
+    .slot {
+      display: flex; align-items: center; gap: 5px; padding: 4px 8px;
+      border-radius: 7px; border: 1px solid transparent; background: transparent; font-size: 12px;
+    }
+    .slot.active { border-color: var(--accent); background: #eaf3fd; }
+    .slot .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--c); }
+    .slot-agent { color: var(--muted); font-size: 11px; }
+    .slot.online .slot-agent { color: #1a7f37; font-weight: 600; }
+
+    .lb { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+    .lb th { text-align: left; color: var(--muted); font-weight: 500; padding: 3px 4px; border-bottom: 1px solid var(--line); }
+    .lb td { padding: 4px; border-bottom: 1px solid #f1f1f5; }
+    .lb td:nth-child(2) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 130px; }
+    .lb td.num { text-align: right; font-variant-numeric: tabular-nums; }
+    .lb td.rank { color: var(--muted); width: 18px; }
+    .lb tr.dead { opacity: .5; }
+    .dead-tag {
+        margin-left: 6px; padding: 0 5px; border-radius: 4px;
+        background: #fdeeee; color: #b3261e; font-size: 11px;
+    }
+    .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; }
+
+    .events { list-style: none; margin: 0; padding: 0; font-size: 12.5px; }
+    .events li { padding: 3px 0; border-bottom: 1px dashed #eee; }
+
+    .form { display: flex; flex-direction: column; gap: 7px; }
+    .muted { font-size: 12px; color: var(--muted); }
+
+    .editor {
+      width: 100%; height: 300px; resize: vertical; padding: 10px;
+      border: 1px solid var(--line); border-radius: 8px;
+      font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+      font-size: 12.5px; line-height: 1.55; background: #fbfbfd; tab-size: 4;
+    }
+    .row { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
+
+    .versions { list-style: none; margin: 0; padding: 0; font-size: 12px; }
+    .versions li {
+      display: flex; align-items: center; gap: 6px; padding: 4px 0;
+      border-bottom: 1px solid #f1f1f5;
+    }
+    .versions li.rejected { color: var(--muted); }
+    .vnum { font-weight: 700; min-width: 26px; }
+    .vnote { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .vauthor { color: var(--muted); font-size: 11px; }
+    .verr { color: var(--bad); }
+    .vok { color: var(--ok); }
+    .versions li.current { background: #f3faf5; }
+
+    .token { font-size: 12px; display: flex; flex-direction: column; gap: 6px; }
+    .token-row { display: flex; gap: 8px; align-items: baseline; }
+    .token-row .k { color: var(--muted); min-width: 30px; }
+    .token code {
+      background: #f3f4f8; padding: 2px 6px; border-radius: 4px;
+      word-break: break-all; font-size: 11.5px;
+    }
+  </style>
+</head>
+<body>
+  <div id="app"></div>
+</body>
+</html>

@@ -1,0 +1,42 @@
+[package]
+name = "tankweb"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "AI 坦克竞技场 · 前端（Yew WASM + Canvas 2D）"
+
+[dependencies]
+yew = { version = "0.23", features = ["csr"] }
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+serde.workspace = true
+serde_json.workspace = true
+gloo-net = { version = "0.7", features = ["http"] }
+gloo-timers = { version = "0.3", features = ["futures"] }
+web-sys = { version = "0.3", features = [
+    "Window",
+    "Document",
+    "Element",
+    "HtmlElement",
+    "HtmlCanvasElement",
+    "HtmlTextAreaElement",
+    "HtmlSelectElement",
+    "HtmlInputElement",
+    "CanvasRenderingContext2d",
+    "DomRect",
+    "WebSocket",
+    "MessageEvent",
+    "CloseEvent",
+    "Event",
+    "EventTarget",
+    "Performance",
+    "CssStyleDeclaration",
+    "NodeList",
+    "Node",
+] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1

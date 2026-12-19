@@ -1,0 +1,25 @@
+[package]
+name = "tankserver"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "AI 坦克竞技场 · 后端（仿真主循环 + REST/WS + MCP + 模型接入）"
+
+[[bin]]
+name = "tankserver"
+path = "src/main.rs"
+
+[dependencies]
+tankcore = { path = "../core" }
+axum = { version = "0.8", features = ["ws", "macros"] }
+tokio = { version = "1", features = ["full"] }
+tower = "0.5"
+tower-http = { version = "0.6", features = ["cors", "fs", "trace"] }
+serde.workspace = true
+serde_json.workspace = true
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream"] }
+futures = "0.3"
+rmcp = { version = "3.16.0", features = ["server", "macros", "transport-streamable-http-server", "schemars"] }
+schemars = "1"
