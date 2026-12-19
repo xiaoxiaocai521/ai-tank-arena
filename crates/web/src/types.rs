@@ -42,6 +42,31 @@ pub struct TankDto {
     pub agent_connected: bool,
     #[serde(default)]
     pub agent_name: Option<String>,
+    /// 内置 Agent 运行态
+    #[serde(default)]
+    pub agent: AgentRuntimeDto,
+    #[serde(default)]
+    pub builtin_agent: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct AgentRuntimeDto {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub rounds: u32,
+    #[serde(default)]
+    pub submitted: u32,
+    #[serde(default)]
+    pub fails: u32,
+    #[serde(default)]
+    pub last_error: Option<String>,
+    #[serde(default)]
+    pub last_thought: Option<String>,
+    #[serde(default)]
+    pub last_latency_ms: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]

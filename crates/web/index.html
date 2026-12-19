@@ -91,6 +91,24 @@
     .slot .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--c); }
     .slot-agent { color: var(--muted); font-size: 11px; }
     .slot.online .slot-agent { color: #1a7f37; font-weight: 600; }
+    .slot.err .slot-agent { color: #b3261e; font-weight: 600; }
+    .slot.busy .slot-agent { color: #9a6700; font-weight: 600; }
+
+    .agent-box { display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px; }
+    .agent-row { display: flex; gap: 8px; align-items: baseline; font-size: 12px; }
+    .agent-row .k { color: var(--muted); min-width: 56px; flex: none; }
+    .agent-status { font-weight: 600; }
+    .agent-status.ok { color: #1a7f37; }
+    .agent-status.error { color: #b3261e; }
+    .agent-status.thinking { color: #9a6700; }
+    .agent-err {
+      font-size: 12px; color: #b3261e; background: #fdeeee;
+      border-radius: 6px; padding: 6px 8px; word-break: break-all;
+    }
+    .agent-thought {
+      font-size: 12px; color: #57606a; background: #f6f8fa;
+      border-radius: 6px; padding: 6px 8px; line-height: 1.5;
+    }
 
     .lb { width: 100%; border-collapse: collapse; font-size: 12.5px; }
     .lb th { text-align: left; color: var(--muted); font-weight: 500; padding: 3px 4px; border-bottom: 1px solid var(--line); }

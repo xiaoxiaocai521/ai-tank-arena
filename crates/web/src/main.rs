@@ -558,6 +558,80 @@ fn app() -> Html {
         })
     };
 
+    // ---------- 内置 Agent：绑定并让模型真正上场写脚本 ----------
+    let on_bind_agent = {
+        let selected = selected.clone();
+        let provider_id = provider_id.clone();
+        let api_key = api_key.clone();
+        let model_choice = model_choice.clone();
+        let status = status.clone();
+        let providers = providers.clone();
+        Callback::from(move |_: MouseEvent| {
+            let sel = *selected;
+            let pid = (*provider_id).clone();
+            let key = (*api_key).clone();
+            let model = (*model_choice).clone();
+            let status = status.clone();
+            let providers = providers.clone();
+            if model.trim().is_empty() {
+                status.set("请先选择模型".into());
+                return;
+            }
+            wasm_bindgen_futures::spawn_local(async move {
+                // 从预置服务商里查 base_url 与协议
+                let found = providers.iter().find(|p| p.id == pid).cloned();
+                let Some(p) = found else {
+                    status.set(format!("未知服务商 {}", pid));
+                    return;
+                };
+                let url = format!("{}/api/tanks/{}/agent", api_base(), sel);
+                let body = json!({
+                    "base_url": p.base_url,
+                    "api_key": key,
+                    "protocol": p.protocol,
+                    "model": model,
+                });
+                match Request::post(&url).json(&body).unwrap().send().await {
+                    Ok(resp) => {
+                        #[derive(serde::Deserialize)]
+                        struct R {
+                            ok: bool,
+                            message: Option<String>,
+                            error: Option<String>,
+                        }
+                        match resp.json::<R>().await {
+                            Ok(v) if v.ok => status.set(
+                                v.message.unwrap_or_else(|| "内置 Agent 已启动".into()),
+                            ),
+                            Ok(v) => status.set(format!(
+                                "绑定失败: {}",
+                                v.error.unwrap_or_else(|| "未知错误".into())
+                            )),
+                            Err(e) => status.set(format!("解析失败: {}", e)),
+                        }
+                    }
+                    Err(e) => status.set(format!("请求失败: {}", e)),
+                }
+            });
+        })
+    };
+
+    let on_stop_agent = {
+        let selected = selected.clone();
+        let status = status.clone();
+        Callback::from(move |_: MouseEvent| {
+            let sel = *selected;
+            let status = status.clone();
+            wasm_bindgen_futures::spawn_local(async move {
+                let url = format!("{}/api/tanks/{}/agent", api_base(), sel);
+                match Request::delete(&url).send().await {
+                    Ok(_) => status.set("内置 Agent 已停止".into()),
+                    Err(e) => status.set(format!("停止失败: {}", e)),
+                }
+            });
+        })
+    };
+
     // ---------- 视图 ----------
     let snap_opt = (*hud).clone();
     let time_left = snap_opt.as_ref().map(|s| s.time_left).unwrap_or(0.0);
@@ -571,6 +645,52 @@ fn app() -> Html {
         .as_ref()
         .map(|s| s.without_custom_script.len())
         .unwrap_or(0);
+
+    // 选中坦克的 Agent 运行态
+    let agent_panel_html = {
+        let a = snap_opt
+            .as_ref()
+            .and_then(|s| s.tanks.get(*selected))
+            .cloned();
+        move || -> Html {
+            let Some(t) = a else { return html! {} };
+            if !t.builtin_agent {
+                return html! {
+                    <div class="muted">{ "该坦克未绑定内置 Agent。绑定后模型会自己写脚本上场。" }</div>
+                };
+            }
+            let a = t.agent.clone();
+            let status_cls = a.status.clone();
+            let status_text = match a.status.as_str() {
+                "thinking" => "思考中…",
+                "ok" => "已提交脚本",
+                "error" => "出错",
+                _ => "待命",
+            };
+            let rounds_text = format!(
+                "{} 轮 · 提交 {} 次 · 耗时 {} ms",
+                a.rounds, a.submitted, a.last_latency_ms
+            );
+            html! {
+                <div class="agent-box">
+                    <div class="agent-row">
+                        <span class="k">{ "状态" }</span>
+                        <span class={classes!("agent-status", status_cls)}>{ status_text }</span>
+                    </div>
+                    <div class="agent-row">
+                        <span class="k">{ "思考轮次" }</span>
+                        <span>{ rounds_text }</span>
+                    </div>
+                    if let Some(err) = a.last_error.clone() {
+                        <div class="agent-err">{ err }</div>
+                    }
+                    if let Some(th) = a.last_thought.clone() {
+                        <div class="agent-thought">{ th }</div>
+                    }
+                </div>
+            }
+        }
+    }();
 
     let leaderboard = {
         let s = snap_opt.clone();
@@ -616,7 +736,15 @@ fn app() -> Html {
                     let sel = *selected;
                     let no_script = s.without_custom_script.contains(&t.id);
                     let ready = t.agent_connected && !no_script;
-                    let label = if !t.agent_connected {
+                    // 内置 Agent 优先显示运行态，外置 Agent 显示接入/脚本状态
+                    let label = if t.agent.enabled {
+                        match t.agent.status.as_str() {
+                            "thinking" => "思考中…",
+                            "ok" => "已提交",
+                            "error" => "出错",
+                            _ => "待命",
+                        }
+                    } else if !t.agent_connected {
                         "未接入"
                     } else if no_script {
                         "待交脚本"
@@ -628,12 +756,26 @@ fn app() -> Html {
                         let id = t.id;
                         Callback::from(move |_: MouseEvent| selected.set(id))
                     };
+                    let tip = if t.agent.enabled {
+                        format!(
+                            "内置 Agent · 思考 {} 轮 · 提交 {} 次 · 耗时 {}ms",
+                            t.agent.rounds, t.agent.submitted, t.agent.last_latency_ms
+                        )
+                    } else {
+                        t.agent_name.clone().unwrap_or_default()
+                    };
                     html!{
                         <button
-                            class={classes!("slot", (t.id == sel).then_some("active"), ready.then_some("online"))}
+                            class={classes!(
+                                "slot",
+                                (t.id == sel).then_some("active"),
+                                ready.then_some("online"),
+                                (t.agent.enabled && t.agent.status == "error").then_some("err"),
+                                (t.agent.enabled && t.agent.status == "thinking").then_some("busy")
+                            )}
                             style={format!("--c:{}", t.color)}
                             {onclick}
-                            title={t.agent_name.clone().unwrap_or_default()}
+                            title={tip}
                         >
                             <span class="dot"></span>
                             <span class="slot-name">{ t.name.clone() }</span>
@@ -886,6 +1028,19 @@ fn app() -> Html {
                     <section>
                         <h3>{ "版本历史" }</h3>
                         { versions_html }
+                    </section>
+                    <section>
+                        <h3>{ format!("内置 Agent · 坦克 {}", *selected + 1) }</h3>
+                        { agent_panel_html }
+                        <div class="row">
+                            <button class="primary" onclick={on_bind_agent}>
+                                { "绑定模型并上场" }
+                            </button>
+                            <button onclick={on_stop_agent}>{ "停止" }</button>
+                        </div>
+                        <div class="muted">
+                            { "绑定后模型会自己写 tick(ctx) 脚本：大厅阶段先出一版保命脚本，开打后每 20 秒迭代一次。走与 MCP 相同的提交通道，被拒时旧版本继续跑。" }
+                        </div>
                     </section>
                     <section>
                         <h3>{ "MCP 接入" }</h3>

@@ -268,3 +268,131 @@ fn display_name_of(req: &BindReq) -> String {
         .clone()
         .unwrap_or_else(|| req.model.rsplit('/').next().unwrap_or(&req.model).to_string())
 }
+
+// ------------------------------------------------------------------ 对话（内置 Agent 用）
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChatMsg {
+    /// `system` | `user` | `assistant`
+    pub role: String,
+    pub content: String,
+}
+
+/// LLM 单轮对话，超时放宽到 120s（写脚本的思考时间长）。
+pub async fn chat(
+    base_url: &str,
+    api_key: &str,
+    protocol: Protocol,
+    model: &str,
+    messages: &[ChatMsg],
+    max_tokens: u32,
+) -> Result<String, String> {
+    let c = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(120))
+        .build()
+        .map_err(|e| format!("客户端构建失败: {}", e))?;
+
+    let resp = match protocol {
+        Protocol::Openai => c
+            .post(join(base_url, "chat/completions"))
+            .bearer_auth(api_key)
+            .json(&json!({
+                "model": model,
+                "messages": messages,
+                "max_tokens": max_tokens,
+                "temperature": 0.4,
+            }))
+            .send()
+            .await,
+        Protocol::Anthropic => {
+            // Anthropic 的 system 必须单独放顶层，不能混在 messages 里
+            let system: String = messages
+                .iter()
+                .filter(|m| m.role == "system")
+                .map(|m| m.content.clone())
+                .collect::<Vec<_>>()
+                .join("\n\n");
+            let msgs: Vec<Value> = messages
+                .iter()
+                .filter(|m| m.role != "system")
+                .map(|m| json!({"role": m.role, "content": m.content}))
+                .collect();
+            c.post(join(base_url, "messages"))
+                .header("x-api-key", api_key)
+                .header("anthropic-version", "2023-06-01")
+                .json(&json!({
+                    "model": model,
+                    "max_tokens": max_tokens,
+                    "system": system,
+                    "messages": msgs,
+                }))
+                .send()
+                .await
+        }
+        Protocol::Gemini => {
+            let system: String = messages
+                .iter()
+                .filter(|m| m.role == "system")
+                .map(|m| m.content.clone())
+                .collect::<Vec<_>>()
+                .join("\n\n");
+            // Gemini 的角色只有 user / model，system 走 systemInstruction
+            let contents: Vec<Value> = messages
+                .iter()
+                .filter(|m| m.role != "system")
+                .map(|m| {
+                    let role = if m.role == "assistant" { "model" } else { "user" };
+                    json!({"role": role, "parts": [{"text": m.content}]})
+                })
+                .collect();
+            let mut body = json!({
+                "contents": contents,
+                "generationConfig": {"maxOutputTokens": max_tokens, "temperature": 0.4},
+            });
+            if !system.is_empty() {
+                body["systemInstruction"] = json!({"parts": [{"text": system}]});
+            }
+            c.post(join(
+                base_url,
+                &format!("models/{}:generateContent", model),
+            ))
+            .query(&[("key", api_key)])
+            .json(&body)
+            .send()
+            .await
+        }
+    }
+    .map_err(|e| format!("请求失败: {}", e))?;
+
+    let status = resp.status();
+    let body: Value = resp
+        .json()
+        .await
+        .map_err(|e| format!("响应解析失败: {}", e))?;
+    if !status.is_success() {
+        return Err(format!(
+            "上游返回 {}：{}",
+            status,
+            body.to_string().chars().take(400).collect::<String>()
+        ));
+    }
+
+    // 三种协议分别取文本
+    let text = match protocol {
+        Protocol::Openai => body["choices"][0]["message"]["content"].as_str(),
+        Protocol::Anthropic => body["content"]
+            .as_array()
+            .and_then(|a| a.iter().find(|b| b["type"] == "text"))
+            .and_then(|b| b["text"].as_str()),
+        Protocol::Gemini => body["candidates"][0]["content"]["parts"][0]["text"].as_str(),
+    };
+
+    match text {
+        Some(t) if !t.trim().is_empty() => Ok(t.to_string()),
+        Some(_) => Err("模型返回了空内容".into()),
+        None => Err(format!(
+            "未能从响应中提取文本：{}",
+            body.to_string().chars().take(400).collect::<String>()
+        )),
+    }
+}

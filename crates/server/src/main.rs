@@ -1,5 +1,6 @@
 //! AI 坦克竞技场 · 后端入口。
 
+mod agent;
 mod llm;
 mod mcp;
 mod state;
@@ -100,6 +101,8 @@ async fn main() {
         .route("/api/providers/test", post(llm::test_provider))
         .route("/api/providers/models", post(llm::fetch_models))
         .route("/api/tanks/{id}/model", post(llm::bind_model))
+        .route("/api/tanks/{id}/agent", post(bind_agent).delete(stop_agent))
+        .route("/api/tanks/{id}/agent/think", post(think_now))
         .route("/api/rules", get(mcp::rules))
         .route("/ws", get(ws_handler))
         .merge(mcp::router(state.clone()))
@@ -211,6 +214,11 @@ async fn setup_match(
     let map = m.map_json();
     {
         let mut guard = state.game();
+        // 新开大厅前先终止上一局残留的 Agent 循环，
+        // 否则旧循环会继续往新对局的同号坦克上提交脚本。
+        if let Some(old) = guard.as_mut() {
+            old.cancel_all_agents();
+        }
         *guard = Some(m);
     }
     let _ = state.tx.send(snapshot.to_string());
@@ -233,6 +241,10 @@ async fn start_match(
 
 async fn stop_match(State(state): State<Shared>) -> Json<serde_json::Value> {
     let mut guard = state.game();
+    // 停对局必须连内置 Agent 循环一起停，否则它会继续调模型烧额度。
+    if let Some(m) = guard.as_mut() {
+        m.cancel_all_agents();
+    }
     *guard = None;
     ok(json!({"ok": true}))
 }
@@ -345,6 +357,71 @@ async fn rotate_token(
 
 async fn ws_handler(ws: WebSocketUpgrade, State(state): State<Shared>) -> impl IntoResponse {
     ws.on_upgrade(move |socket| handle_ws(socket, state))
+}
+
+// ------------------------------------------------------------------ 内置 Agent
+
+/// 绑定内置 Agent 并立即启动思考循环。
+async fn bind_agent(
+    State(state): State<Shared>,
+    Path(id): Path<usize>,
+    Json(req): Json<agent::BindAgentReq>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    if req.config.base_url.trim().is_empty() {
+        return Err(err("base_url 不能为空"));
+    }
+    if req.config.model.trim().is_empty() {
+        return Err(err("model 不能为空"));
+    }
+
+    let cfg = req.config;
+    let snapshot = {
+        let mut guard = state.game();
+        let m = guard.as_mut().ok_or_else(|| err("尚未创建大厅"))?;
+        m.bind_agent(id, cfg.clone()).map_err(err)?;
+        m.snapshot()
+    };
+    let _ = state.tx.send(snapshot.to_string());
+
+    // 启动后台循环：大厅阶段立刻出第一版脚本
+    agent::spawn_agent(state.clone(), id, cfg.clone());
+
+    Ok(ok(json!({
+        "ok": true,
+        "tank": id,
+        "model": cfg.model,
+        "message": "内置 Agent 已绑定并启动，大厅阶段会先出一版保命脚本",
+    })))
+}
+
+async fn stop_agent(
+    State(state): State<Shared>,
+    Path(id): Path<usize>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    let snapshot = {
+        let mut guard = state.game();
+        let m = guard.as_mut().ok_or_else(|| err("尚未创建大厅"))?;
+        m.disable_agent(id).map_err(err)?;
+        m.snapshot()
+    };
+    let _ = state.tx.send(snapshot.to_string());
+    Ok(ok(json!({"ok": true, "tank": id, "message": "内置 Agent 已停止"})))
+}
+
+/// 手动触发一轮思考（不等循环），用于调试。
+async fn think_now(
+    State(state): State<Shared>,
+    Path(id): Path<usize>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    let cfg = {
+        let guard = state.game();
+        let m = guard.as_ref().ok_or_else(|| err("尚未创建大厅"))?;
+        m.slots
+            .get(id)
+            .and_then(|s| s.agent_config.clone())
+            .ok_or_else(|| err("该坦克未绑定内置 Agent"))?
+    };
+    agent::think_now(&state, id, &cfg).await.map(ok).map_err(err)
 }
 
 async fn handle_ws(mut socket: WebSocket, state: Shared) {

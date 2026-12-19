@@ -41,6 +41,15 @@ pub struct TankSlot {
     pub agent_name: Option<String>,
     /// 握手时间（Unix 秒）
     pub agent_connected_at: u64,
+    /// 内置 Agent 配置（含密钥，**不序列化给前端**）
+    #[serde(skip)]
+    pub agent_config: Option<crate::agent::AgentConfig>,
+    /// 内置 Agent 运行态（序列化给前端展示）
+    pub agent: crate::agent::AgentRuntime,
+    /// 内置 Agent 循环的取消令牌：重新绑定时用它停掉上一任循环，
+    /// 否则新旧两个循环会同时操作同一台坦克。
+    #[serde(skip)]
+    pub agent_cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     #[serde(skip)]
     pub registry: ScriptRegistry,
     #[serde(skip)]
@@ -142,6 +151,59 @@ impl Match {
             t.name = display;
         }
     }
+    /// 绑定内置 Agent。
+    ///
+    /// **绑定即视为「已接入」**：内置 Agent 不走 MCP 握手，但它是真正的 agent，
+    /// 不该被 `agent_connected` 门禁拦在门外。
+    pub fn bind_agent(&mut self, tank_id: usize, cfg: crate::agent::AgentConfig) -> Result<(), String> {
+        if tank_id >= self.slots.len() {
+            return Err("坦克不存在".into());
+        }
+        let model = cfg.model.clone();
+        let display = cfg
+            .display_name
+            .clone()
+            .unwrap_or_else(|| model.rsplit('/').next().unwrap_or(&model).to_string());
+
+        let slot = &mut self.slots[tank_id];
+        slot.model = Some(model.clone());
+        slot.agent_config = Some(cfg);
+        slot.agent.enabled = true;
+        slot.agent.status = "idle".into();
+        slot.agent.last_error = None;
+        slot.agent.fails = 0;
+
+        // 复用 MCP 那套显示名逻辑
+        slot.name = display.clone();
+        if let Some(t) = self.world.tanks.get_mut(tank_id) {
+            t.name = display;
+        }
+        self.mark_agent_connected(tank_id, format!("内置:{}", model));
+        Ok(())
+    }
+
+    /// 停用内置 Agent（不影响已接入状态，脚本继续跑）。
+    pub fn disable_agent(&mut self, tank_id: usize) -> Result<(), String> {
+        let slot = self.slots.get_mut(tank_id).ok_or_else(|| "坦克不存在".to_string())?;
+        slot.agent.enabled = false;
+        slot.agent.status = "idle".into();
+        // 真正终止后台循环：只置 enabled 的话，正在 sleep 的那一轮醒来还会再想一次。
+        if let Some(c) = slot.agent_cancel.take() {
+            c.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+        Ok(())
+    }
+
+    /// 终止所有内置 Agent 后台循环（新建大厅 / 停止对局时调用）。
+    pub fn cancel_all_agents(&mut self) {
+        for slot in &mut self.slots {
+            if let Some(c) = slot.agent_cancel.take() {
+                c.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+            slot.agent.enabled = false;
+        }
+    }
+
     pub fn new(
         seed: u64,
         difficulty: Difficulty,
@@ -194,6 +256,9 @@ impl Match {
                 agent_connected: false,
                 agent_name: None,
                 agent_connected_at: 0,
+                agent_config: None,
+                agent: crate::agent::AgentRuntime::default(),
+                agent_cancel: None,
                 registry,
                 sandbox,
             });
@@ -377,6 +442,8 @@ impl Match {
                     "last_error": slot.last_error,
                     "agent_connected": slot.agent_connected,
                     "agent_name": slot.agent_name,
+                    "agent": slot.agent,
+                    "builtin_agent": slot.agent_config.is_some(),
                 })
             })
             .collect();
