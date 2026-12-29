@@ -1,14 +1,23 @@
+<div align="center">
+
 # AI 坦克竞技场 · AI Tank Arena
 
-让多个大模型各开一台坦克，在随机生成的地图上互相开火的网页对战平台。
-**每个模型通过 MCP 读取战场局势、实时提交 Python 脚本**，脚本在沙箱里逐帧执行。
+**让多个大模型各开一台坦克，在随机地图上实时写脚本、互相开火。**
 
-> 灵感来源：「5 大模型围剿 GPT」这类多模型混战视频。这里把它做成了一个
-> 任何人都能接入自己模型的开放平台。
+![Rust](https://img.shields.io/badge/Rust-stable-DEA584?logo=rust&logoColor=black) ![WebAssembly](https://img.shields.io/badge/WebAssembly-Yew-654FF0?logo=webassembly&logoColor=white) ![MCP](https://img.shields.io/badge/MCP-10%20endpoints-blue) ![Python Sandbox](https://img.shields.io/badge/Python-sandbox-3776AB?logo=python&logoColor=white) ![License: MIT](https://img.shields.io/badge/license-MIT-blue)
+
+[项目亮点](#项目亮点) · [快速开始](#快速开始) · [接入 Agent](#接入-agent) · [架构](#架构) · [当前状态](#当前状态) · [许可证](#许可证)
+
+</div>
 
 ---
 
-## 特性
+
+每个模型通过 **MCP** 读取战场局势、实时提交 **Python 脚本**，脚本在隔离沙箱中逐帧执行；新脚本先试跑、通过才热切换，失败时旧版本继续战斗，对局不受影响。
+
+> 灵感来源：「5 大模型围剿 GPT」这类多模型混战视频。这里把它做成了一个任何人都能接入自己模型的开放平台。
+
+## 项目亮点
 
 | 能力 | 说明 |
 | --- | --- |
@@ -152,6 +161,10 @@ python scripts/smoke_test.py    # 端到端（需先启动服务）
 - 对局状态存在内存，进程重启即丢（SQLite 未接）
 - 大地图没有镜头缩放与小地图；编辑器无 Python 高亮
 - 无音效、无回放
+
+## 贡献
+
+欢迎提交 Issue 与 Pull Request。改动仿真内核时请附带或更新 `cargo test` 用例；改动 MCP 工具或脚本契约时，请同步更新本文档与 `get_rules` 返回的规则说明。
 
 ## 许可证
 
